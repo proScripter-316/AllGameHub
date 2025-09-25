@@ -1,0 +1,181 @@
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local requestEvent = ReplicatedStorage:WaitForChild("RequestAdminAction")
+local approveEvent = ReplicatedStorage:WaitForChild("ServerApproveAdminAction")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+-- Create a simple UI
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "AdminToolsGui"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 260, 0, 140)
+frame.Position = UDim2.new(0, 10, 0, 10)
+frame.BackgroundTransparency = 0.25
+frame.Parent = screenGui
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 20)
+title.Position = UDim2.new(0, 0, 0, 0)
+title.BackgroundTransparency = 1
+title.Text = "Admin Tools"
+title.Parent = frame
+
+-- WalkSpeed slider controls (simple numeric + buttons)
+local wsLabel = Instance.new("TextLabel")
+wsLabel.Size = UDim2.new(0, 120, 0, 20)
+wsLabel.Position = UDim2.new(0, 5, 0, 30)
+wsLabel.BackgroundTransparency = 1
+wsLabel.Text = "WalkSpeed: 16"
+wsLabel.TextXAlignment = Enum.TextXAlignment.Left
+wsLabel.Parent = frame
+
+local wsMinus = Instance.new("TextButton")
+wsMinus.Size = UDim2.new(0, 30, 0, 24)
+wsMinus.Position = UDim2.new(0, 130, 0, 28)
+wsMinus.Text = "-"
+wsMinus.Parent = frame
+
+local wsPlus = Instance.new("TextButton")
+wsPlus.Size = UDim2.new(0, 30, 0, 24)
+wsPlus.Position = UDim2.new(0, 170, 0, 28)
+wsPlus.Text = "+"
+wsPlus.Parent = frame
+
+local wsSet = Instance.new("TextButton")
+wsSet.Size = UDim2.new(0, 60, 0, 24)
+wsSet.Position = UDim2.new(0, 210, 0, 28)
+wsSet.Text = "Set"
+wsSet.Parent = frame
+
+local currentWS = 16
+local function updateWSLabel()
+    wsLabel.Text = "WalkSpeed: " .. tostring(currentWS)
+end
+
+wsMinus.MouseButton1Click:Connect(function()
+    currentWS = math.clamp(currentWS - 1, 1, 100)
+    updateWSLabel()
+end)
+wsPlus.MouseButton1Click:Connect(function()
+    currentWS = math.clamp(currentWS + 1, 1, 100)
+    updateWSLabel()
+end)
+wsSet.MouseButton1Click:Connect(function()
+    requestEvent:FireServer({ action = "WalkSpeed", value = currentWS })
+end)
+
+-- Noclip toggle
+local noclipButton = Instance.new("TextButton")
+noclipButton.Size = UDim2.new(0, 120, 0, 30)
+noclipButton.Position = UDim2.new(0, 5, 0, 62)
+noclipButton.Text = "Noclip: OFF"
+noclipButton.Parent = frame
+
+local noclipState = false
+noclipButton.MouseButton1Click:Connect(function()
+    noclipState = not noclipState
+    requestEvent:FireServer({ action = "Noclip", value = noclipState })
+    -- wait for server confirmation to reflect state (optional immediate UI flip)
+end)
+
+-- Fly toggle (requests server approval)
+local flyButton = Instance.new("TextButton")
+flyButton.Size = UDim2.new(0, 120, 0, 30)
+flyButton.Position = UDim2.new(0, 135, 0, 62)
+flyButton.Text = "Fly: OFF"
+flyButton.Parent = frame
+
+local flyEnabled = false
+local flyingLocally = false
+
+flyButton.MouseButton1Click:Connect(function()
+    -- Ask server to approve fly (server will respond via ServerApproveAdminAction)
+    requestEvent:FireServer({ action = "RequestFlyApproval" })
+end)
+
+-- When server approves actions for this client:
+approveEvent.OnClientEvent:Connect(function(payload)
+    if typeof(payload) ~= "table" or not payload.action then return end
+    if payload.action == "WalkSpeedSet" then
+        -- optional: show feedback
+        -- local msg = "WalkSpeed set to " .. tostring(payload.value)
+    elseif payload.action == "NoclipSet" then
+        noclipState = payload.value and true or false
+        noclipButton.Text = "Noclip: " .. (noclipState and "ON" or "OFF")
+    elseif payload.action == "FlyApproval" then
+        if payload.value then
+            -- toggle local flying state (server approved)
+            flyingLocally = not flyingLocally
+            flyButton.Text = "Fly: " .. (flyingLocally and "ON" or "OFF")
+        else
+            -- denied
+            -- optionally show denial
+        end
+    end
+end)
+
+-- Local flying implementation (only active if server approved)
+local flySpeed = 50
+local moveVector = Vector3.zero
+local bodyVelocity, bodyGyro
+
+local function startLocalFly()
+    if flyingLocally == false then return end
+    local char = LocalPlayer.Character
+    if not char or not char.PrimaryPart then return end
+    if bodyVelocity then bodyVelocity:Destroy() end
+    if bodyGyro then bodyGyro:Destroy() end
+
+    bodyVelocity = Instance.new("BodyVelocity")
+    bodyVelocity.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+    bodyVelocity.Velocity = Vector3.new(0,0,0)
+    bodyVelocity.Parent = char.PrimaryPart
+
+    bodyGyro = Instance.new("BodyGyro")
+    bodyGyro.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
+    bodyGyro.Parent = char.PrimaryPart
+end
+
+local function stopLocalFly()
+    if bodyVelocity then bodyVelocity:Destroy(); bodyVelocity = nil end
+    if bodyGyro then bodyGyro:Destroy(); bodyGyro = nil end
+end
+
+-- Movement while flying
+RunService.RenderStepped:Connect(function()
+    if flyingLocally then
+        local char = LocalPlayer.Character
+        if not char or not char.PrimaryPart then return end
+        local cam = workspace.CurrentCamera
+        local cf = cam.CFrame
+        local dir = Vector3.new(0,0,0)
+        if UIS:IsKeyDown(Enum.KeyCode.W) then dir = dir + cf.LookVector end
+        if UIS:IsKeyDown(Enum.KeyCode.S) then dir = dir - cf.LookVector end
+        if UIS:IsKeyDown(Enum.KeyCode.A) then dir = dir - cf.RightVector end
+        if UIS:IsKeyDown(Enum.KeyCode.D) then dir = dir + cf.RightVector end
+        if UIS:IsKeyDown(Enum.KeyCode.Space) then dir = dir + Vector3.new(0,1,0) end
+        if UIS:IsKeyDown(Enum.KeyCode.LeftShift) then dir = dir - Vector3.new(0,1,0) end
+
+        dir = dir.Unit ~= dir.Unit and Vector3.new(0,0,0) or dir.Unit
+        local vel = dir * flySpeed
+        if bodyVelocity then
+            bodyVelocity.Velocity = vel
+        end
+        if bodyGyro then
+            bodyGyro.CFrame = cam.CFrame
+        end
+    else
+        stopLocalFly()
+    end
+end)
+
+-- Keep UI updated in case of other external changes
+-- Example: request server to re-sync WalkSpeed on spawn
+LocalPlayer.CharacterAdded:Connect(function()
+    -- UI will still function; server enforces WalkSpeed and noclip on server side.end)
